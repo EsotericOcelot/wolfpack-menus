@@ -57,6 +57,42 @@ export function normalize(value) {
   return String(value ?? "").trim().toLocaleLowerCase();
 }
 
+const FAVORITES_KEY = "wolfpack-menus.favorites.v1";
+
+export function favoriteKey(name) {
+  // Fold per code point to avoid context-dependent final sigma. Dotless i
+  // has no default fold; capital sharp S shares the full fold of sharp S.
+  return Array.from(name.trim().replace(/\s+/gu, " ").normalize("NFC"), c =>
+    c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()
+  ).join("").normalize("NFC");
+}
+
+function loadFavorites(state) {
+  try {
+    const raw = window.localStorage.getItem(FAVORITES_KEY);
+    if (raw === null) return;
+    const names = JSON.parse(raw);
+    if (!Array.isArray(names) || !names.every(name => typeof name === "string" && name.trim())) {
+      throw new Error("Invalid saved names");
+    }
+    for (const name of names) state.favorites.set(favoriteKey(name), name);
+  } catch {
+    favoriteWarning("Saved favorites could not be read. Changes will last only in this tab unless saving succeeds.");
+  }
+}
+
+function favoriteWarning(message) {
+  const warning = document.querySelector("#favorite-warning");
+  warning.textContent = message;
+  warning.hidden = !message;
+}
+
+function starButton(name, favorites) {
+  const saved = favorites.has(favoriteKey(name));
+  return `<button class="favorite-star" type="button" data-favorite="${escapeHtml(name)}"
+    aria-label="Favorite ${escapeHtml(name)}" aria-pressed="${saved}">${saved ? "★" : "☆"}</button>`;
+}
+
 function rank(value, choices) {
   const folded = normalize(value);
   const index = choices.findIndex(choice => normalize(choice) === folded);
@@ -144,6 +180,7 @@ export function filterOccurrences(occurrences, state) {
     && state.meals.has(row.meal)
     && state.halls.has(row.location)
     && (!state.categories || state.categories.has(stationCategory(row.station, row.location)))
+    && (!state.favoritesOnly || state.favorites.has(favoriteKey(row.item_name)))
     && (!query || normalize(row.item_name).includes(query))
   ).sort(compareOccurrences);
 }
@@ -202,10 +239,11 @@ export function relevantCoverage(coverage, state) {
   );
 }
 
-export function emptyStateMessage({ query, meals, halls, categories }, coverage) {
+export function emptyStateMessage({ query, meals, halls, categories, favoritesOnly }, coverage) {
   if (!meals.size) return ["Choose at least one meal", "Meal filters determine which menus appear."];
   if (!halls.size) return ["Choose at least one dining hall", "You can select more than one hall."];
   if (categories && !categories.size) return ["Choose at least one food category", "Category filters determine which offerings appear."];
+  if (favoritesOnly) return ["No favorites match the selected scope", "Try All week or broaden your filters. Only listed offerings can match."];
   if (query.trim()) return ["No foods match that search", "Try a shorter food name or broaden the date, meal, or hall filters."];
   if (coverage.length && coverage.every(row => row.status === "unavailable")) {
     return ["No menus were published for this scope", "The source did not publish matching menu links. This does not necessarily mean the halls are closed."];
@@ -229,7 +267,7 @@ function scopedCoverage(coverage, date, meal, location) {
   return rows.find(row => row.meal === meal) || rows.find(row => row.meal == null) || null;
 }
 
-export function comparisonCellMessage({ coverage, hasMenuOfferings, hasCategoryOfferings, hasSearchMatch, query }) {
+export function comparisonCellMessage({ coverage, hasMenuOfferings, hasCategoryOfferings, hasSearchMatch, query, favoritesOnly }) {
   if (hasSearchMatch) return null;
   const messages = {
     unavailable: ["Menu unpublished", "The source published no matching menu link. This does not prove the hall is closed."],
@@ -241,6 +279,7 @@ export function comparisonCellMessage({ coverage, hasMenuOfferings, hasCategoryO
   };
   if (!coverage || !messages[coverage.status]) return ["Menu coverage unknown", "This menu was not verified for the selected scope."];
   if (!["ok", "degraded"].includes(coverage.status)) return messages[coverage.status];
+  if (favoritesOnly) return ["No favorites match the selected scope", "No matching saved names in these listings."];
   if (hasCategoryOfferings && query.trim()) {
     return ["No matching offerings", "This category has offerings, but none match the current food search."];
   }
@@ -319,7 +358,7 @@ function nutritionRows(nutrition) {
   }).join("");
 }
 
-function foodCard(row, nutrition) {
+function foodCard(row, nutrition, favorites) {
   const calories = rawNutrient(nutrition, "calories");
   const protein = rawNutrient(nutrition, "protein");
   const availability = nutritionAvailability(row, nutrition);
@@ -343,8 +382,9 @@ function foodCard(row, nutrition) {
       <div class="food-main">
         <div class="food-name-row">
           <h6>${escapeHtml(row.item_name)}</h6>
-          ${warning}
+          ${favorites ? starButton(row.item_name, favorites) : ""}
         </div>
+        ${warning}
         <p class="serving">${escapeHtml(row.serving_size || nutrition?.serving_size?.raw || "Serving not reported")}</p>
         <div class="macro-row">
           <span class="macro"><strong>Calories</strong> ${escapeHtml(calories)}</span>
@@ -392,20 +432,20 @@ function orderedEntries(map, priorities = []) {
   );
 }
 
-function renderStationBlocks(stations, data) {
+function renderStationBlocks(stations, data, favorites) {
   return [...stations.entries()]
     .sort(([left], [right]) => stationGroupRank(left) - stationGroupRank(right) || normalize(left).localeCompare(normalize(right)))
     .map(([station, rows]) => {
-      const cards = rows.map(row => foodCard(row, row.nutrition_ref ? data.nutrition[row.nutrition_ref] : null)).join("");
+      const cards = rows.map(row => foodCard(row, row.nutrition_ref ? data.nutrition[row.nutrition_ref] : null, favorites)).join("");
       const context = [LOCATION_LABELS[rows[0].location], stationCategory(station, rows[0].location)];
       return `<section class="station-block"><p class="station-name"><span class="station-context">${context.map(escapeHtml).join(" · ")} · </span>${escapeHtml(displayStation(station))}</p><div class="food-grid">${cards}</div></section>`;
     }).join("");
 }
 
-function renderLocationBlock(location, stations, data, nested = false) {
+function renderLocationBlock(location, stations, data, favorites, nested = false) {
   const itemCount = [...stations.values()].reduce((total, rows) => total + rows.length, 0);
   const tag = nested ? "h6" : "h5";
-  return `<section class="location-block" data-location="${escapeHtml(location)}"><div class="group-heading"><${tag}>${escapeHtml(LOCATION_LABELS[location] || titleCase(location))}</${tag}><span>${itemCount} item${itemCount === 1 ? "" : "s"}</span></div>${renderStationBlocks(stations, data)}</section>`;
+  return `<section class="location-block" data-location="${escapeHtml(location)}"><div class="group-heading"><${tag}>${escapeHtml(LOCATION_LABELS[location] || titleCase(location))}</${tag}><span>${itemCount} item${itemCount === 1 ? "" : "s"}</span></div>${renderStationBlocks(stations, data, favorites)}</section>`;
 }
 
 function groupStations(rows) {
@@ -436,6 +476,8 @@ function renderCompare(data, state) {
   const filtered = filterOccurrences(data.occurrences, state);
   count.textContent = `${filtered.length.toLocaleString()} offering${filtered.length === 1 ? "" : "s"}`;
 
+  if (!filtered.length && state.favoritesOnly) count.textContent = "No favorites match the selected scope";
+
   if (!categories.length) {
     results.innerHTML = '<div class="empty-state"><strong>No categories selected</strong><span>Open Advanced filters and choose at least one food category.</span></div>';
     return;
@@ -453,10 +495,10 @@ function renderCompare(data, state) {
         hasMenuOfferings: menuRows.length > 0,
         hasCategoryOfferings: categoryRows.length > 0,
         hasSearchMatch: rows.length > 0,
-        query: state.query,
+        query: state.query, favoritesOnly: state.favoritesOnly,
       });
       const body = rows.length
-        ? renderStationBlocks(groupStations(rows), data)
+        ? renderStationBlocks(groupStations(rows), data, state.favorites)
         : `<div class="compare-cell-state ${escapeHtml(coverage?.status || "unknown")}"><strong>${escapeHtml(message[0])}</strong><span>${escapeHtml(message[1])}</span></div>`;
       return `<div class="compare-cell" data-location="${escapeHtml(hall)}" data-category="${escapeHtml(category)}">${body}</div>`;
     }).join("");
@@ -503,18 +545,63 @@ function renderResults(data, state) {
       if (state.groupBy === "category") {
         for (const [category, locations] of orderedEntries(groups, CATEGORY_PRIORITY)) {
           const locationHtml = orderedEntries(locations, LOCATION_PRIORITY)
-            .map(([location, stations]) => renderLocationBlock(location, stations, data, true)).join("");
+            .map(([location, stations]) => renderLocationBlock(location, stations, data, state.favorites, true)).join("");
           mealBody += `<section class="category-block" data-category="${escapeHtml(category)}"><div class="category-heading"><h5>${escapeHtml(category)}</h5></div>${locationHtml}</section>`;
         }
       } else {
         mealBody = orderedEntries(groups, LOCATION_PRIORITY)
-          .map(([location, stations]) => renderLocationBlock(location, stations, data)).join("");
+          .map(([location, stations]) => renderLocationBlock(location, stations, data, state.favorites)).join("");
       }
       body += `<section class="meal-block" data-meal="${escapeHtml(meal)}"><div class="meal-heading"><h4>${escapeHtml(meal)}</h4></div>${mealBody}</section>`;
     }
     sections.push(`<section class="date-section"><header class="date-heading"><h3>${escapeHtml(formatDate(date))}</h3><span>${escapeHtml(date)}</span></header><div class="date-body">${body}</div></section>`);
   }
   results.innerHTML = sections.join("");
+}
+
+function renderSavedFoods(data, state, now) {
+  const results = document.querySelector("#saved-foods");
+  const today = easternDate(now);
+  const todayOnly = document.querySelector("#favorite-period").value === "today";
+  const dates = todayOnly ? [today] : inclusiveWindowDates(data.window);
+  const coverage = data.coverage.filter(row => dates.includes(row.date));
+  renderCoverage(coverage);
+  if (!state.favorites.size) {
+    results.innerHTML = '<div class="empty-state"><strong>No favorites saved yet</strong><span>Star a food in Browse or Compare to find its listings here.</span></div>';
+    return;
+  }
+  const byName = new Map();
+  for (const row of data.occurrences) {
+    const key = favoriteKey(row.item_name);
+    if (!state.favorites.has(key)) continue;
+    if (!byName.has(key)) byName.set(key, []);
+    byName.get(key).push(row);
+  }
+  const listed = [], absent = [];
+  for (const [key, name] of [...state.favorites].sort((a, b) => a[1].localeCompare(b[1]))) {
+    const week = byName.get(key);
+    const remove = `<button type="button" class="saved-remove" data-favorite="${escapeHtml(name)}" aria-label="Remove ${escapeHtml(name)} from favorites">Remove</button>`;
+    if (!week) {
+      absent.push(`<div class="saved-row"><strong>${escapeHtml(name)}</strong>${remove}</div>`);
+      continue;
+    }
+    const rows = week.filter(row => !todayOnly || row.date === today).sort(compareOccurrences);
+    listed.push(`<div class="saved-row"><details data-listings="${escapeHtml(key)}"><summary>${escapeHtml(name)} <small>· ${rows.length} listings</small></summary><div></div></details>${remove}</div>`);
+    byName.set(key, rows);
+  }
+  const incomplete = dates.some(day => LOCATION_PRIORITY.some(hall => !coverage.some(row => row.date === day && row.location === hall)))
+    || coverage.some(row => !["ok", "empty", "degraded"].includes(row.status));
+  results.innerHTML = `<p>${escapeHtml(todayOnly ? formatDate(today) : dateOptionLabel("all", data.window))}${incomplete ? " · Some menus are unpublished or unverified. Other offerings may exist." : ""}</p>`
+    + listed.join("") + (absent.length ? "<h3>Not listed in the current weekly data</h3>" + absent.join("") : "");
+  for (const details of results.querySelectorAll("details[data-listings]")) {
+    details.addEventListener("toggle", () => {
+      const body = details.lastElementChild;
+      if (!details.open || body.childElementCount) return;
+      const rows = byName.get(details.dataset.listings);
+      body.innerHTML = rows.length ? rows.map(row => `<section class="saved-listing"><strong>${[formatDate(row.date), row.meal, LOCATION_LABELS[row.location] || row.location, displayStation(row.station)].map(escapeHtml).join(" · ")}</strong>${foodCard(row, data.nutrition[row.nutrition_ref])}</section>`).join("")
+        : "<p>No matching listings for today in the weekly data.</p>";
+    });
+  }
 }
 
 function renderViews(data, state) {
@@ -524,7 +611,8 @@ function renderViews(data, state) {
 
 function selectView(state, view) {
   state.view = view;
-  for (const name of ["browse", "compare"]) {
+  document.body.classList.toggle("show-favorites", view === "favorites");
+  for (const name of ["browse", "compare", "favorites"]) {
     const active = name === view;
     const tab = document.querySelector(`#${name}-tab`);
     tab.setAttribute("aria-selected", String(active));
@@ -609,6 +697,7 @@ export function createInitialState(data, now = new Date()) {
     categories: new Set(CATEGORY_PRIORITY),
     groupBy: "hall",
     view: "browse",
+    favorites: new Map(), favoritesOnly: false,
     query: "",
   };
 }
@@ -691,6 +780,12 @@ function bindFilters(data, state, nowProvider) {
     if (view === state.view) return;
     positions[state.view] = window.scrollY;
     selectView(state, view);
+    if (view === "favorites") {
+      closeAdvanced({restoreFocus: false});
+      renderSavedFoods(data, state, nowProvider());
+    } else {
+      renderCoverage(relevantCoverage(data.coverage, state));
+    }
     const resultsTop = document.querySelector(".results-section").getBoundingClientRect().top + window.scrollY;
     window.scrollTo({top: positions[view] ?? Math.min(window.scrollY, resultsTop - toolbar.offsetHeight - 12), behavior: "instant"});
     updateCategory();
@@ -716,15 +811,53 @@ function bindFilters(data, state, nowProvider) {
     renderViews(data, state);
     updateCategory();
   };
-  document.querySelectorAll('[role="tab"]').forEach(tab => {
-    tab.addEventListener("click", () => switchView(tab.id === "compare-tab" ? "compare" : "browse"));
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => switchView(tab.id.replace("-tab", "")));
     tab.addEventListener("keydown", event => {
       if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
       event.preventDefault();
-      const view = tab.id === "browse-tab" ? "compare" : "browse";
+      const next = tabs[(index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+      const view = next.id.replace("-tab", "");
       switchView(view);
       document.querySelector(`#${view}-tab`).focus();
     });
+  });
+  document.querySelector("#favorites-only").addEventListener("change", event => {
+    state.favoritesOnly = event.target.checked;
+    refresh();
+  });
+  document.querySelector("#favorite-period").addEventListener("change", () => renderSavedFoods(data, state, nowProvider()));
+  document.querySelector(".results-section").addEventListener("click", event => {
+    const button = event.target.closest("[data-favorite]");
+    if (!button) return;
+    const name = button.dataset.favorite;
+    const key = favoriteKey(name);
+    if (state.favorites.has(key)) state.favorites.delete(key);
+    else state.favorites.set(key, name);
+    try {
+      window.localStorage.setItem(FAVORITES_KEY, JSON.stringify([...state.favorites.values()]));
+      favoriteWarning("");
+    } catch {
+      favoriteWarning("Favorites will not persist after reload. You can still use them in this tab.");
+    }
+    if (state.favoritesOnly) {
+      const panel = button.closest('[role="tabpanel"]');
+      refresh();
+      if (state.view !== "favorites") {
+        (panel.querySelector(".favorite-star") || document.querySelector("#favorites-only")).focus({preventScroll: true});
+      }
+    } else {
+      for (const star of document.querySelectorAll(".favorite-star")) {
+        if (favoriteKey(star.dataset.favorite) !== key) continue;
+        star.setAttribute("aria-pressed", String(state.favorites.has(key)));
+        star.textContent = state.favorites.has(key) ? "★" : "☆";
+      }
+    }
+    if (state.view === "favorites") {
+      renderSavedFoods(data, state, nowProvider());
+      (document.querySelector("#saved-foods button") || document.querySelector("#favorite-period")).focus({preventScroll: true});
+    }
   });
   document.querySelector("#food-search").addEventListener("input", event => { state.query = event.target.value; refresh(); });
   document.querySelector("#date-select").addEventListener("change", event => { state.date = event.target.value; refresh(); });
@@ -780,6 +913,8 @@ function bindFilters(data, state, nowProvider) {
   });
   document.querySelector("#reset-filters").addEventListener("click", () => {
     state.query = "";
+    state.favoritesOnly = false;
+    document.querySelector("#favorites-only").checked = false;
     const resetNow = nowProvider();
     state.date = initialDate(data.window, resetNow, data.occurrences);
     state.halls = new Set(LOCATION_PRIORITY);
@@ -809,6 +944,7 @@ export async function startApp(fetcher = fetch, nowProvider = () => new Date()) 
   const getNow = typeof nowProvider === "function" ? nowProvider : () => nowProvider;
   const now = getNow();
   const state = createInitialState(data, now);
+  loadFavorites(state);
   initializeFilters(data, state, now);
   bindFilters(data, state, getNow);
   renderPublication(data, now);

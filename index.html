@@ -34,10 +34,13 @@
   </header>
 
   <main class="page-shell">
+    <div class="search-controls">
     <label class="field food-search-field">
       <span>Food name</span>
       <input id="food-search" type="search" placeholder="Search foods" autocomplete="off">
     </label>
+    <label class="favorite-shortcut"><input type="checkbox" id="favorites-only"> Favorites only</label>
+    </div>
     <nav class="hall-toolbar" aria-label="Menu filters">
       <label class="toolbar-field toolbar-date">
         <span>Date</span>
@@ -59,8 +62,10 @@
       <div class="view-tabs" role="tablist" aria-label="Menu view">
         <button id="browse-tab" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="browse-view">Browse</button>
         <button id="compare-tab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="compare-view" tabindex="-1">Compare</button>
+        <button id="favorites-tab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="favorites-view" tabindex="-1">Favorites</button>
       </div>
       </div>
+      <p id="favorite-warning" role="status" hidden></p>
       <small id="advanced-summary" hidden></small>
     </nav>
 
@@ -116,6 +121,13 @@
           <p id="compare-count" class="result-count" aria-live="polite"></p>
         </div>
         <div id="compare-results" aria-live="polite"></div>
+      </div>
+      <div id="favorites-view" role="tabpanel" aria-labelledby="favorites-tab" hidden>
+        <div class="results-heading-row"><h2>Favorites</h2>
+          <label>Listings <select id="favorite-period"><option value="all">All week</option><option value="today">Today</option></select></label>
+        </div>
+        <p>Saved in this browser only, without device syncing. A star includes every offering with that food name. Serving sizes and nutrition can differ.</p>
+        <div id="saved-foods"></div>
       </div>
     </section>
 

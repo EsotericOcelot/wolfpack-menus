@@ -611,3 +611,33 @@ footer p { margin: 0; }
   .compare-cell .macro-row { gap: 3px; }
   .compare-scroll-cue { display: none; }
 }
+
+.search-controls { display: flex; align-items: end; gap: 12px; margin-bottom: 8px; }
+.search-controls .food-search-field { margin: 0; min-width: 0; flex: 1; }
+.favorite-shortcut input { width: auto; min-height: 0; padding: 0; accent-color: var(--red); }
+.favorite-shortcut { white-space: nowrap; }
+.show-favorites .search-controls { display: none; }
+.favorite-shortcut, .saved-remove, .favorite-star { cursor: pointer; }
+.favorite-shortcut { display: inline-flex; align-items: center; min-height: 44px; gap: 6px; font-weight: 650; }
+.favorite-star, .saved-remove {
+  min-width: 44px; min-height: 44px; border: 1px solid var(--line); border-radius: 10px;
+  color: var(--red-dark); background: var(--paper);
+}
+.favorite-star { flex: none; font-size: 1.35rem; }
+.favorite-star[aria-pressed="true"] { background: var(--soft-red); }
+#favorite-warning { grid-column: 1 / -1; margin: 0; padding: 5px 8px; font-size: .83rem; background: var(--soft-amber); }
+.browse-actions { flex-wrap: wrap; }
+.show-favorites :is(.food-search-field, .favorite-shortcut, .toolbar-date, .toolbar-hall, .toolbar-meals, #advanced-toggle) { display: none; }
+.show-favorites .hall-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.show-favorites .back-to-top { order: 1; }
+.show-favorites #favorite-warning { order: 2; width: 100%; }
+.saved-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding: 6px 0; }
+.saved-row details { min-width: 0; flex: 1; }
+.saved-row > details > summary { cursor: pointer; padding-block: 12px; font-weight: 700; }
+.saved-listing { margin-bottom: 12px; }
+.saved-listing > strong { display: block; margin-bottom: 5px; font-size: .85rem; }
+@media (max-width: 760px) {
+  .browse-actions .view-tab { font-size: .85rem; }
+  .toolbar-meals .chip-row { gap: 2px; }
+  .toolbar-meals .chip span { padding-inline: 3px; font-size: .75rem; }
+}
